@@ -46,10 +46,10 @@ def get_images_within_coordinates(ra: float,
                                        )
 
     if mjd_min is not None:
-        constraints.add_constraint('mjd_obs', '>=', mjd_min)
+        constraints.add_constraint('mjd_obs', mjd_min, '>=')
 
     if mjd_max is not None:
-        constraints.add_constraint('mjd_obs', '<=', mjd_max)
+        constraints.add_constraint('mjd_obs', mjd_max, '<=')
 
     constraints.add_constraint('qr_version', qr_version)
 
