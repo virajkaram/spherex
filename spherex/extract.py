@@ -162,14 +162,21 @@ def extract_aperture_photometry(ra, dec,
                                 output_dir: Path=get_timetagged_output_dir(BASE_OUTPUT_DIR),
                                 plot_cutouts: bool=False,
                                 qr_version: int = LATEST_QR_VERSION,
+                                mjd_min: float = None, mjd_max: float = None,
+                                max_files: int = 10000,
                                 ):
     """
     Main function to extract aperture photometry from images within a certain radius of given coordinates.
     """
     xmatch_filenames_df = get_images_within_coordinates(ra=ra, dec=dec,
-                                                        qr_version=qr_version)
+                                                        qr_version=qr_version, 
+                                                        mjd_min=mjd_min, mjd_max=mjd_max)
     logger.debug(f"Found {len(xmatch_filenames_df)} files.")
 
+    if len(xmatch_filenames_df) > max_files:
+        raise ValueError(f"Found {len(xmatch_filenames_df)} files, which exceeds the maximum limit of {max_files}. "
+                         f"Please refine your search criteria.")
+    
     if len(xmatch_filenames_df) > 0:
         file_paths = [Path(x) for x in xmatch_filenames_df['savepath'].tolist()]
         logger.debug(f"Performing aperture photometry on {len(file_paths)} images.")

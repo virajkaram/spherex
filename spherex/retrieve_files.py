@@ -11,6 +11,8 @@ logger = logging.getLogger(__name__)
 def get_images_within_coordinates(ra: float,
                                   dec: float,
                                   qr_version: int = LATEST_QR_VERSION,
+                                  mjd_min: float = None,
+                                  mjd_max: float = None
                                   ):
     """
     Retrieve files within a certain radius of given coordinates from the database.
@@ -18,6 +20,8 @@ def get_images_within_coordinates(ra: float,
     :param ra: Right Ascension in degrees
     :param dec: Declination in degrees
     :param qr_version: QR version to filter on
+    :param mjd_min: Minimum MJD to filter on
+    :param mjd_max: Maximum MJD to filter on
     :return: List of file paths
     """
     constraints = DBQueryConstraints()
@@ -40,6 +44,12 @@ def get_images_within_coordinates(ra: float,
                                        ra_field_name="crval1",
                                        dec_field_name="crval2"
                                        )
+
+    if mjd_min is not None:
+        constraints.add_constraint('mjd_obs', '>=', mjd_min)
+
+    if mjd_max is not None:
+        constraints.add_constraint('mjd_obs', '<=', mjd_max)
 
     constraints.add_constraint('qr_version', qr_version)
 
