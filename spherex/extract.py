@@ -10,6 +10,7 @@ from spherex.cutouts import make_cutout_plots_from_filelist
 from spherex.retrieve_files import get_images_within_coordinates
 from spherex.plot import plot_spectrum
 from spherex.utils import get_timetagged_output_dir, BASE_OUTPUT_DIR
+from spherex.tables import LATEST_QR_VERSION
 
 
 from spherex.utils import get_image_coords_from_file
@@ -106,7 +107,7 @@ def aperture_photometry_on_file(x: float, y: float,
     except Exception as e:
         logger.error(f"Failed on {filepath}: {e}")
 
-    return lam, dlam, flux_jy, flux_err_jy, flux_bkgsub_jy, flux_err_bkgsub_jy, is_flagged
+    return lam, dlam, flux_jy, flux_err_jy, flux_bkgsub_jy, flux_err_bkgsub_jy, is_flagged, hdul[1].header['MJD-OBS']
 
 
 def perform_aperture_photometry_on_list(ra: float, dec: float,
@@ -121,7 +122,7 @@ def perform_aperture_photometry_on_list(ra: float, dec: float,
         try:
             x, y = get_image_coords_from_file(ra, dec, filepath)
             (lam, dlam, flux_jy_val, flux_err_jy_val, flux_bkgsub_jy_val, flux_bkgsub_err_jy_val,
-             is_masked) = aperture_photometry_on_file(x, y, filepath,
+             is_masked, mjd) = aperture_photometry_on_file(x, y, filepath,
                                                       aperture_radius=aperture_radius,
                                                       annulus_inner_radius=annulus_inner_radius,
                                                       annulus_outer_radius=annulus_outer_radius,
@@ -138,7 +139,8 @@ def perform_aperture_photometry_on_list(ra: float, dec: float,
                 "flux_err_jy": flux_err_jy_val,
                 "flux_bkgsub_jy": flux_bkgsub_jy_val,
                 "flux_bkgsub_err_jy": flux_bkgsub_err_jy_val,
-                "flagged": is_masked
+                "flagged": is_masked,
+                "mjd": mjd,
             })
             logger.debug(f"Processed {filepath}: λ={lam:.3f} µm, "
                          f"Flux={flux_jy_val:.3e} Jy {'(FLAGGED)' if is_masked else ''}")
@@ -159,13 +161,22 @@ def extract_aperture_photometry(ra, dec,
                                 name="source",
                                 output_dir: Path=get_timetagged_output_dir(BASE_OUTPUT_DIR),
                                 plot_cutouts: bool=False,
+                                qr_version: int = LATEST_QR_VERSION,
+                                mjd_min: float = None, mjd_max: float = None,
+                                max_files: int = 10000,
                                 ):
     """
     Main function to extract aperture photometry from images within a certain radius of given coordinates.
     """
-    xmatch_filenames_df = get_images_within_coordinates(ra=ra, dec=dec)
+    xmatch_filenames_df = get_images_within_coordinates(ra=ra, dec=dec,
+                                                        qr_version=qr_version, 
+                                                        mjd_min=mjd_min, mjd_max=mjd_max)
     logger.debug(f"Found {len(xmatch_filenames_df)} files.")
 
+    if len(xmatch_filenames_df) > max_files:
+        raise ValueError(f"Found {len(xmatch_filenames_df)} files, which exceeds the maximum limit of {max_files}. "
+                         f"Please refine your search criteria.")
+    
     if len(xmatch_filenames_df) > 0:
         file_paths = [Path(x) for x in xmatch_filenames_df['savepath'].tolist()]
         logger.debug(f"Performing aperture photometry on {len(file_paths)} images.")

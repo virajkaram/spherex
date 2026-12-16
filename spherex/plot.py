@@ -24,7 +24,12 @@ def plot_spectrum(photometry_df: pd.DataFrame, ra: float, dec: float,
     plt.scatter(flagged["wavelength_um"], flagged["flux_bkgsub_jy"],
                 color='red', marker='x', s=40, label="")
 
-    plt.yscale("log")
+    plotted_flux = pd.concat([photometry_df["flux_jy"], photometry_df["flux_bkgsub_jy"]])
+    if (plotted_flux > 0).any():
+        plt.yscale("log")
+    else:
+        logger.warning("No positive flux values to plot; using a linear y-axis instead of log.")
+
     plt.xlabel("Wavelength (µm)")
     plt.ylabel("Flux (Jy)")
     plt.title(f"SPHEREx Spectrum at RA={ra:.6f}, Dec={dec:.6f}")

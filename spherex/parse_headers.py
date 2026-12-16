@@ -6,6 +6,7 @@ from glob import glob
 import logging
 import argparse
 from tqdm import tqdm
+from spherex.tables._images import LATEST_QR_VERSION
 
 logger = logging.getLogger(__name__)
 
@@ -33,14 +34,26 @@ def get_record_from_file(file_path: str | Path):
 
     image_hdulist = fits.open(file_path)
     footprint_polygon = header_to_polygon_wkt(image_hdulist[1].header)
-    new_values = {
-        "savepath": file_path.as_posix(),
-        "crval1": image_hdulist[1].header['CRVAL1'],
-        "crval2": image_hdulist[1].header['CRVAL2'],
-        "footprint": footprint_polygon,
-        "mjdobs": image_hdulist[1].header.get('MJD-OBS'),
-        "detector": image_hdulist[1].header.get('DETECTOR'),
-    }
+    new_values = dict(image_hdulist[1].header)
+    new_values.pop('COMMENT', None)  # Remove COMMENT if it exists
+    new_values.pop('HISTORY', None)  # Remove HISTORY if it exists
+
+    # Replace - by _ in keys
+    for key in list(new_values.keys()):
+        new_key = key
+        if '-' in key:
+            new_key = key.replace('-', '_')
+        if ' ' in new_key:
+            new_key = new_key.replace(' ', '_')
+        new_values[new_key.lower()] = new_values.pop(key)
+    new_values["footprint"] = footprint_polygon
+    new_values["savepath"] = file_path.as_posix()
+    new_values["qr_version"] = LATEST_QR_VERSION
+
+    # pop l2_n_ghost, l2_n_ghost_fpa, l2_n_snow_ns, refcat.version, astronetsolved, qs_nmatch_var, match_nstars, daxis, nhalopix, contrast, l2_n_tran_nb, nblmpix, l2_n_ghost_ext, l2_n_pers_nb, l2_n_bloom_ns, nsnowpix, maxblmlp
+    for key in ['l2_n_ghost', 'l2_n_ghost_fpa', 'l2_n_snow_ns', 'refcat.version', 'astronetsolved', 'qs_nmatch_var', 'match_nstars', 'daxis', 'nhalopix', 'contrast', 'l2_n_tran_nb', 'nblmpix', 'l2_n_ghost_ext', 'l2_n_pers_nb', 'l2_n_bloom_ns', 'nsnowpix', 'maxblmlp']:
+        new_values.pop(key, None)
+
     image_hdulist.close()
     return new_values
 

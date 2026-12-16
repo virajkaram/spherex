@@ -1,6 +1,6 @@
 import argparse
 import logging
-from spherex.tables import ImagesTable
+from spherex.tables import ImagesTable, LATEST_QR_VERSION
 from spherex.database.transactions import select_from_table
 from spherex.database.constraints import DBQueryConstraints
 from spherex.log import get_logger
@@ -8,12 +8,20 @@ from spherex.log import get_logger
 
 logger = logging.getLogger(__name__)
 
-def get_images_within_coordinates(ra: float, dec: float):
+def get_images_within_coordinates(ra: float,
+                                  dec: float,
+                                  qr_version: int = LATEST_QR_VERSION,
+                                  mjd_min: float = None,
+                                  mjd_max: float = None
+                                  ):
     """
     Retrieve files within a certain radius of given coordinates from the database.
 
     :param ra: Right Ascension in degrees
     :param dec: Declination in degrees
+    :param qr_version: QR version to filter on
+    :param mjd_min: Minimum MJD to filter on
+    :param mjd_max: Maximum MJD to filter on
     :return: List of file paths
     """
     constraints = DBQueryConstraints()
@@ -37,6 +45,14 @@ def get_images_within_coordinates(ra: float, dec: float):
                                        dec_field_name="crval2"
                                        )
 
+    if mjd_min is not None:
+        constraints.add_constraint('mjd_obs', mjd_min, '>=')
+
+    if mjd_max is not None:
+        constraints.add_constraint('mjd_obs', mjd_max, '<=')
+
+    constraints.add_constraint('qr_version', qr_version)
+
     results = select_from_table(sql_table=ImagesTable,
                                 db_constraints=constraints,
                                 output_columns=['savepath']
@@ -45,6 +61,7 @@ def get_images_within_coordinates(ra: float, dec: float):
     # replace 'kde10' with '' in savepaths
     results['savepath'] = results['savepath'].str.replace('/mnt/home/kde10/ceph/spherex',
                                                           '/mnt/home/spherex/ceph/', regex=False)
+    print(f"Found {len(results)} files containing RA={ra}, Dec={dec}.")
     return results
 
 

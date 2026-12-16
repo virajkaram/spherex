@@ -52,7 +52,7 @@ def ingest_images_from_directory(dir_path: Path):
     Ingest data into the winter databases
     """
     logger.info(f"Ingesting images from directory: {dir_path}")
-    file_list = np.sort(glob(str(dir_path / "*/*/*/*.fits")))
+    file_list = np.sort(glob(str(dir_path / "*.fits")))
     file_list = [Path(f) for f in file_list]
     for file_path in tqdm(file_list):
         if 'cutout' in file_path.name.lower():
@@ -70,7 +70,7 @@ def ingest_images_from_file(file_path: Path):
     """
     logger.info(f"Ingesting images from parquet file: {file_path}")
     df = pd.read_parquet(file_path)
-    for idx, row in tqdm(df.iterrows()):
+    for idx, row in tqdm(df.iterrows(), total=len(df)):
         new_values = row.to_dict()
         insert_record_into_table(new_entry=new_values, sql_table=ImagesTable,
                                  returning_keys="uimageid")
@@ -82,16 +82,19 @@ if __name__ == "__main__":
                         help="Directory containing FITS files to ingest.")
     parser.add_argument("--parquet_file", type=str, required=False,
                         help="Parquet file containing records to ingest.")
+    parser.add_argument("--setup_only", action="store_true",)
     args = parser.parse_args()
     if args.data_dir is None and args.parquet_file is None:
         parser.error("Either --data_dir or --parquet_file must be provided.")
     logger = get_logger()
     set_up_spherex_databases()
-    data_dir = Path(args.data_dir) if args.data_dir else None
-    parquet_file = Path(args.parquet_file) if args.parquet_file else None
-    if parquet_file is not None:
-        ingest_images_from_file(parquet_file)
-    if data_dir is not None:
-        ingest_images_from_directory(data_dir)
 
-    logger.info("Finished ingesting data into the database.")
+    if not args.setup_only:
+        data_dir = Path(args.data_dir) if args.data_dir else None
+        parquet_file = Path(args.parquet_file) if args.parquet_file else None
+        if parquet_file is not None:
+            ingest_images_from_file(parquet_file)
+        if data_dir is not None:
+            ingest_images_from_directory(data_dir)
+
+        logger.info("Finished ingesting data into the database.")
