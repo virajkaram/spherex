@@ -23,5 +23,8 @@ dependencies = [
     "talltable",
 ]
 
+[tool.setuptools.packages.find]
+include = ["spherex*"]
+
 [tool.uv.sources]
 talltable = { git = "https://github.com/cmhainje/talltable.git", subdirectory = "packages/core" }
