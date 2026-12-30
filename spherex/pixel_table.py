@@ -107,10 +107,12 @@ PIXEL_SOURCE_EPILOG = ("By default queries talltable and passes the table straig
                        "(nothing written to disk); use --parquet to read a saved table instead.")
 
 
-def add_pixel_source_arguments(parser) -> None:
-    """Add --ra/--dec and the talltable query (or --parquet) options to an argparse parser."""
-    parser.add_argument("--ra", type=float, required=True)
-    parser.add_argument("--dec", type=float, required=True)
+def add_pixel_source_arguments(parser, require_position: bool = True) -> None:
+    """Add --ra/--dec and the talltable query (or --parquet) options to an argparse parser.
+    require_position=False leaves --ra/--dec optional (for a caller that also takes a
+    file of sources and checks the arguments itself)."""
+    parser.add_argument("--ra", type=float, required=require_position)
+    parser.add_argument("--dec", type=float, required=require_position)
     parser.add_argument("--radius_arcmin", type=float, default=2.0,
                         help="talltable query radius in arcmin (default 2). Keep it above "
                              "~1 arcmin: the annulus reaches annulus_r_out * 6.15 arcsec "
@@ -118,21 +120,25 @@ def add_pixel_source_arguments(parser) -> None:
                              "arcmin")
     parser.add_argument("--web", action="store_true",
                         help="query the talltable web service instead of the local database")
-    parser.add_argument("--flag_mask", type=int, default=None,
-                        help="talltable custom flag mask (0 = keep all pixels); "
-                             "default: talltable's own filter")
+    parser.add_argument("--flag_mask", type=int, default=0,
+                        help="talltable flag mask: keep pixels with (flags & mask) == 0. "
+                             "Default 0 keeps all pixels, so bad pixels are flagged by "
+                             "the photometry rather than silently missing. Pass -1 to "
+                             "use talltable's own filter (no flags except bit 21)")
     parser.add_argument("--parquet", default=None,
                         help="read a saved talltable parquet file instead of querying")
 
 
-def pixel_table_from_args(args) -> pa.Table:
+def pixel_table_from_args(args, ra: float | None = None, dec: float | None = None) -> pa.Table:
     """The pixel table for parsed add_pixel_source_arguments options: read --parquet if
-    given, otherwise query talltable."""
+    given, otherwise query talltable around (ra, dec), default (args.ra, args.dec)."""
+    ra = args.ra if ra is None else ra
+    dec = args.dec if dec is None else dec
     if args.parquet is not None:
         pixel_table = load_pixel_table(args.parquet)
     else:
-        pixel_table = query_pixels(args.ra, args.dec, args.radius_arcmin,
-                                   web=args.web, flag_mask=args.flag_mask)
+        pixel_table = query_pixels(ra, dec, args.radius_arcmin, web=args.web,
+                                   flag_mask=None if args.flag_mask == -1 else args.flag_mask)
     print(f"{pixel_table.num_rows} pixels")
     return pixel_table
 
