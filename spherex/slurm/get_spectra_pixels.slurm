@@ -18,6 +18,7 @@ source /mnt/home/vkarambelkar/spherex/.venv/bin/activate
 TARGETS=/mnt/home/vkarambelkar/spherex_targets/neowise_fritz_sources_20260626.csv    # columns: name, ra, dec
 OUTPUT_DIR=/mnt/home/vkarambelkar/ceph/spherex_spectra/neowise_fritz_20261230_talltable
 PSF_DIR=/mnt/home/vkarambelkar/spherex_psfs                     # epsf_det{1..6}.fits
+TALLTABLE_DB_DIR=/mnt/sdceph/users/spherex/talltable
 
 # talltable's local database: needs TALLTABLE_DB_DIR set (e.g. in .bashrc or a .env file)
 echo "Starting talltable photometry on $SLURM_NTASKS ranks"
