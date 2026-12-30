@@ -176,19 +176,38 @@ def read_psf_zones(path: str | Path) -> PsfZones | None:
 
 # --- extracting and caching one table per detector ---
 
+INCOMPARABLE = -1.0  # MAXRDIFF value when files' zone grids or stamp shapes differ
+
+
+def _zones_in_grid_order(zones: PsfZones) -> Table:
+    """Zones sorted by position, so files with different plane orders line up."""
+    table = zones.table.copy()
+    table["_y_key"] = np.round(table["YCENTER"], 2)
+    table["_x_key"] = np.round(table["XCENTER"], 2)
+    table.sort(["_y_key", "_x_key"])
+    return table
+
+
 def _max_relative_difference(reference: PsfZones, other: PsfZones) -> float:
-    if reference.table["PSF"].shape != other.table["PSF"].shape:
-        return np.inf
-    psf_difference = np.abs(other.table["PSF"] - reference.table["PSF"]).max()
-    centre_difference = max(np.abs(other.table["XCENTER"] - reference.table["XCENTER"]).max(),
-                            np.abs(other.table["YCENTER"] - reference.table["YCENTER"]).max())
-    if centre_difference > 0:
-        return np.inf
-    return float(psf_difference / np.abs(reference.table["PSF"]).max())
+    """Largest |PSF difference| / reference peak, zones matched by centre;
+    INCOMPARABLE if the zone grids or stamp shapes differ."""
+    reference_zones = _zones_in_grid_order(reference)
+    other_zones = _zones_in_grid_order(other)
+    if reference_zones["PSF"].shape != other_zones["PSF"].shape:
+        return INCOMPARABLE
+    if (np.any(reference_zones["_x_key"] != other_zones["_x_key"])
+            or np.any(reference_zones["_y_key"] != other_zones["_y_key"])):
+        return INCOMPARABLE
+    reference_stamps = np.asarray(reference_zones["PSF"], dtype=float)
+    other_stamps = np.asarray(other_zones["PSF"], dtype=float)
+    # normalise each stamp, so a pure normalisation change is not a difference
+    reference_stamps /= reference_stamps.sum(axis=(1, 2), keepdims=True)
+    other_stamps /= other_stamps.sum(axis=(1, 2), keepdims=True)
+    return float(np.abs(other_stamps - reference_stamps).max() / reference_stamps.max())
 
 
 def write_psf_zones(zones: PsfZones, output_path: str | Path, n_checked: int,
-                    max_relative_difference: float) -> None:
+                    max_relative_difference: float, checked_versions: list[str]) -> None:
     table = zones.table.copy()
     table.meta.update({
         "DETECTOR": zones.detector,
@@ -199,6 +218,7 @@ def write_psf_zones(zones: PsfZones, output_path: str | Path, n_checked: int,
         "SRCFILE": Path(zones.source_file).name,
         "NCHECKED": n_checked,
         "MAXRDIFF": max_relative_difference,
+        "VERSALL": ",".join(checked_versions),
     })
     table.write(output_path, format="fits", overwrite=True)
 
@@ -242,21 +262,28 @@ def extract_psf_tables(image_dir: str | Path, output_dir: str | Path,
         if not found:
             print(f"det {detector}: no usable file found")
             continue
+        # write the newest pipeline version (fixed plane order, newest calibration)
+        found.sort(key=lambda zones: _parse_version(zones.version), reverse=True)
         reference = found[0]
         differences = [_max_relative_difference(reference, other) for other in found[1:]]
-        max_relative_difference = max(differences, default=0.0)
+        if INCOMPARABLE in differences:
+            max_relative_difference = INCOMPARABLE
+        else:
+            max_relative_difference = max(differences, default=0.0)
+        versions = [zones.version for zones in found]
         output_path = output_dir / f"epsf_det{detector}.fits"
-        write_psf_zones(reference, output_path, len(found), max_relative_difference)
+        write_psf_zones(reference, output_path, len(found), max_relative_difference, versions)
         written[detector] = output_path
-        versions = sorted({zones.version for zones in found})
         if len(found) == 1:
             status = "only 1 file, not compared"
+        elif max_relative_difference == INCOMPARABLE:
+            status = "zone grids differ between files, not compared"
         elif max_relative_difference == 0:
             status = "identical across files"
         else:
-            status = f"max rel. diff {max_relative_difference:.2e}"
-        print(f"det {detector}: {len(found)} file(s), versions {versions}, {reference.source_format}, "
-              f"{status} -> {output_path}")
+            status = f"max rel. diff {max_relative_difference:.2e} (after normalising)"
+        print(f"det {detector}: {len(found)} file(s), versions {versions}, wrote v{reference.version} "
+              f"{reference.source_format}, {status} -> {output_path}")
     print(f"sampled {n_sampled} paths ({len(files_seen)} distinct files opened)")
     return written
 

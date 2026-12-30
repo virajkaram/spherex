@@ -149,6 +149,21 @@ def _tangent_plane_arcsec(ra, dec, center_ra, center_dec):
     return np.degrees(xi) * 3600.0, np.degrees(eta) * 3600.0
 
 
+# TODO: once the image-header table (the `images` SQL table) is available,
+#   compute each image's target (x, y) from its own WCS header instead of the
+#   hphigh fit below: build an astropy.wcs.WCS from the header row (TAN-SIP:
+#   ctype*, crpix*, crval*, cdelt*, pc*, a_*/b_*/ap_*/bp_*) and call
+#   world_to_pixel_values(ra, dec), as utils.get_image_coords_from_file does
+#   for FITS files.
+#   Join key: talltable imageid == IRSA lvf_id, which decodes to the
+#   observation ID, e.g. 202528102048031 <-> 2025W28_1B_0480_3/D1
+#   (year, week, group digit, letter as 01/02/.., 4-digit observation,
+#   exposure, detector).
+#   Why: this fit inherits talltable's stored astrometry. Against IRSA
+#   x_image/y_image it agrees to a median of 0.01 px, but exposure
+#   202533203016016 was off by 2.4 px (source missed, qfit ~ 99).
+#   Keep the hphigh fit as a fallback, and report the difference between the
+#   two positions as a per-image check.
 def target_pixel_coords(pixels: pd.DataFrame, ra: float, dec: float,
                         min_pixels: int = 20) -> pd.DataFrame:
     """Detector (x=col, y=row) position of (ra, dec) on each image.
