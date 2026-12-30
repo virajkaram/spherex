@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import math
 import logging
+import os
 import time
 from pathlib import Path
 
@@ -21,8 +22,9 @@ from astropy.table import QTable
 
 from spherex.photometry import (ANNULUS_R_IN, ANNULUS_R_OUT, APERTURE_RADIUS,
                                 PIX_AREA_SR, aperture_photometry_on_arrays)
-from spherex.pixel_table import (BITMASK, PIXEL_SOURCE_EPILOG, add_pixel_source_arguments,
-                                 build_cutout, pixel_table_from_args,
+from spherex.pixel_table import (BITMASK, PIXEL_SOURCE_EPILOG, add_image_times,
+                                 add_pixel_source_arguments, build_cutout,
+                                 pixel_table_from_args, query_image_times,
                                  target_pixel_coords, unpack_pixel_table)
 
 logger = logging.getLogger(__name__)
@@ -54,13 +56,6 @@ def _image_cutouts(image_pixels: pd.DataFrame, x: float, y: float, half_width: i
     return cutouts, col_start, row_start
 
 
-# TODO: add an mjd column to both photometry outputs (aperture and PSF). The
-#   talltable pixels carry no time, so take it from the image-header table
-#   (`images` SQL table: mjd_obs, or mjd_avg) once that table is available,
-#   joined on imageid (== IRSA lvf_id; see the TODO above
-#   pixel_table.target_pixel_coords for how imageid maps to the observation ID).
-#   IRSA's spectrophotometry tables also give mjd per lvf_id, which can be used
-#   to cross-check.
 def photometry_from_pixel_table(table: pa.Table, ra: float, dec: float,
                                 aperture_radius: float = APERTURE_RADIUS,
                                 annulus_inner_radius: float = ANNULUS_R_IN,
@@ -74,7 +69,8 @@ def photometry_from_pixel_table(table: pa.Table, ra: float, dec: float,
     missing pixel inside the aperture.
 
     Columns follow extract.perform_aperture_photometry_on_list, with imageid and
-    det in place of file/mjd, plus n_missing_aper / n_missing_bkg (pixels absent
+    det in place of file/mjd (the CLI adds mjd from the images table, see
+    pixel_table.query_image_times), plus n_missing_aper / n_missing_bkg (pixels absent
     from the table inside the aperture / annulus). `flagged` is set when a
     BITMASK flag is hit or the aperture is missing pixels.
     """
@@ -148,7 +144,7 @@ def psf_photometry_from_pixel_table(table: pa.Table, ra: float, dec: float,
 
     Columns: x, y, ra, dec, imageid, det, wavelength_um, bandwidth_um,
     flux_psf_jy, flux_psf_err_jy, local_bkg_mjysr, x_fit, y_fit, qfit, cfit,
-    fit_flags (photutils), psf_zone_x, psf_zone_y, psf_zone_cwave_um,
+    reduced_chi2, fit_flags (photutils), psf_zone_x, psf_zone_y, psf_zone_cwave_um,
     n_missing_fit (pixels absent from the table in the fit box), flagged
     (photutils fit flag, BITMASK flag or missing pixel in the fit box).
     """
@@ -229,6 +225,9 @@ def psf_photometry_from_pixel_table(table: pa.Table, ra: float, dec: float,
             "y_fit": float(fit_row["y_fit"]) + row_start,
             "qfit": float(fit_row["qfit"]),
             "cfit": float(fit_row["cfit"]),
+            # sum(((data - model) / error)**2) / (n_pixels - n_free_params) over the
+            # unmasked fit box; ~1 for a good fit if the variances are right
+            "reduced_chi2": float(fit_row["reduced_chi2"]),
             "fit_flags": fit_flags,
             "psf_zone_x": float(zone["XCENTER"]),
             "psf_zone_y": float(zone["YCENTER"]),
@@ -247,7 +246,7 @@ def psf_photometry_from_pixel_table(table: pa.Table, ra: float, dec: float,
 
 
 PSF_ONLY_COLUMNS = ["flux_psf_jy", "flux_psf_err_jy", "local_bkg_mjysr", "x_fit", "y_fit",
-                    "qfit", "cfit", "fit_flags", "psf_zone_x", "psf_zone_y",
+                    "qfit", "cfit", "reduced_chi2", "fit_flags", "psf_zone_x", "psf_zone_y",
                     "psf_zone_cwave_um", "n_missing_fit", "n_flagged_fit", "n_excluded_core"]
 
 
@@ -308,6 +307,24 @@ if __name__ == "__main__":
         print(f"psf: {len(psf_photometry)} measurements "
               f"({int(psf_photometry['flagged'].sum())} flagged)")
 
+    image_times_start = time.perf_counter()
+    # Exposure times: in query mode use the same source (local DB / web) as the
+    # pixels; with --parquet use the local DB if TALLTABLE_DB_DIR is set, else web.
+    times_from_web = args.web or (args.parquet is not None
+                                  and "TALLTABLE_DB_DIR" not in os.environ)
+    measured_imageids = (aperture_photometry if aperture_photometry is not None
+                         else psf_photometry)["imageid"]
+    try:
+        image_times = query_image_times(measured_imageids, web=times_from_web)
+        n_missing_times = len(set(measured_imageids) - set(image_times["imageid"]))
+        print(f"image times: {len(image_times)} images"
+              + (f" ({n_missing_times} not in the images table)" if n_missing_times else ""))
+    except Exception as error:  # photometry is still worth saving without times
+        image_times = None
+        print(f"WARNING: could not look up image times ({type(error).__name__}: {error}); "
+              f"mjd left empty")
+    image_times_time = time.perf_counter() - image_times_start
+
     if args.method == "aperture":
         output_table = aperture_photometry
     elif args.method == "psf":
@@ -316,6 +333,7 @@ if __name__ == "__main__":
         psf_columns = psf_photometry[["imageid"] + PSF_ONLY_COLUMNS + ["flagged"]].rename(
             columns={"flagged": "flagged_psf"})
         output_table = aperture_photometry.merge(psf_columns, on="imageid", how="left")
+    output_table = add_image_times(output_table, image_times)
     if psf_photometry is not None:
         plot_spectrum_psf(output_table, ra=args.ra, dec=args.dec,
                           output_plotname=f"{output_stem}_psf.pdf")
@@ -327,4 +345,5 @@ if __name__ == "__main__":
     print("saved " + ", ".join(saved_files))
     pixel_source = "parquet read" if args.parquet is not None else "talltable query"
     print(f"Took {end_time - start_time:.1f} s ({pixel_source} {query_done_time - start_time:.1f} s, "
-          f"photometry + outputs {end_time - query_done_time:.1f} s)")
+          f"image times {image_times_time:.1f} s, "
+          f"photometry + outputs {end_time - query_done_time - image_times_time:.1f} s)")

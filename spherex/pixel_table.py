@@ -53,6 +53,56 @@ def query_pixels(ra: float, dec: float, radius_arcmin: float,
     return q.execute()
 
 
+IMAGE_TIME_COLUMNS = ["obsid", "t_beg", "t_end", "mjd"]
+
+
+def query_image_times(imageids, web: bool = False) -> pd.DataFrame:
+    """Exposure times from talltable's images table, one row per imageid.
+
+    Returns columns imageid, obsid, t_beg, t_end (MJD, exposure start and end, as
+    stored by talltable) and mjd = (t_beg + t_end) / 2, the exposure midpoint;
+    this matches the mjd IRSA gives in its spectrophotometry tables.
+
+    Only the given imageids are looked up (one small query), rather than joining
+    the times onto every pixel as PixelQuery.with_image() would. web=False reads
+    $TALLTABLE_DB_DIR/image.parquet with DuckDB; web=True sends the query to the
+    talltable service, where the table is called `images`.
+    """
+    unique_imageids = sorted({int(imageid) for imageid in imageids})
+    if not unique_imageids:
+        return pd.DataFrame(columns=["imageid"] + IMAGE_TIME_COLUMNS)
+    id_list = ", ".join(str(imageid) for imageid in unique_imageids)
+    if web:
+        from talltable.client import sql_query
+        query = f"SELECT imageid, obsid, t_beg, t_end FROM images WHERE imageid IN ({id_list})"
+        image_times = sql_query(query, partitions=[]).to_pandas()
+    else:
+        import duckdb
+        from talltable.paths import IMAGE_DB_PATH  # needs TALLTABLE_DB_DIR
+        query = (f"SELECT imageid, obsid, t_beg, t_end FROM read_parquet('{IMAGE_DB_PATH}') "
+                 f"WHERE imageid IN ({id_list})")
+        image_times = duckdb.sql(query).df()
+    image_times["imageid"] = image_times["imageid"].astype("int64")
+    image_times["mjd"] = (image_times["t_beg"] + image_times["t_end"]) / 2
+    return image_times[["imageid"] + IMAGE_TIME_COLUMNS]
+
+
+def add_image_times(photometry: pd.DataFrame, image_times: pd.DataFrame | None) -> pd.DataFrame:
+    """Add mjd, obsid, t_beg, t_end to a photometry table (one row per imageid),
+    placed right after imageid. With image_times None, the columns are left empty."""
+    if image_times is None:
+        image_times = pd.DataFrame({"imageid": photometry["imageid"].astype("int64").unique()})
+        for column in IMAGE_TIME_COLUMNS:
+            image_times[column] = np.nan
+    other_columns = [column for column in photometry.columns
+                     if column not in IMAGE_TIME_COLUMNS]
+    merged = photometry[other_columns].merge(image_times, on="imageid", how="left")
+    imageid_position = other_columns.index("imageid") + 1
+    ordered = (other_columns[:imageid_position] + ["mjd", "obsid", "t_beg", "t_end"]
+               + other_columns[imageid_position:])
+    return merged[ordered]
+
+
 PIXEL_SOURCE_EPILOG = ("By default queries talltable and passes the table straight on in memory "
                        "(nothing written to disk); use --parquet to read a saved table instead.")
 
@@ -61,10 +111,11 @@ def add_pixel_source_arguments(parser) -> None:
     """Add --ra/--dec and the talltable query (or --parquet) options to an argparse parser."""
     parser.add_argument("--ra", type=float, required=True)
     parser.add_argument("--dec", type=float, required=True)
-    parser.add_argument("--radius_arcmin", type=float, default=5.0,
-                        help="talltable query radius in arcmin (default 5). Keep it above "
-                             "annulus_r_out * 6.15 arcsec (0.62 arcmin at the default 6 px), "
-                             "or the outer annulus is left empty")
+    parser.add_argument("--radius_arcmin", type=float, default=2.0,
+                        help="talltable query radius in arcmin (default 2). Keep it above "
+                             "~1 arcmin: the annulus reaches annulus_r_out * 6.15 arcsec "
+                             "(0.62 arcmin at the default 6 px) and the cutout corners ~1.5 "
+                             "arcmin")
     parser.add_argument("--web", action="store_true",
                         help="query the talltable web service instead of the local database")
     parser.add_argument("--flag_mask", type=int, default=None,
