@@ -21,6 +21,7 @@ dependencies = [
     "pyarrow",
     "fastparquet",
     "talltable",
+    "healpy",
 ]
 
 [tool.setuptools.packages.find]

@@ -3,7 +3,6 @@ import numpy as np
 import pandas as pd
 from astropy.io import fits
 from astropy.wcs import WCS
-from photutils.aperture import CircularAperture, CircularAnnulus, aperture_photometry
 import logging
 from astropy import log
 from spherex.cutouts import make_cutout_plots_from_filelist
@@ -19,16 +18,9 @@ log.setLevel("WARNING")
 
 logger = logging.getLogger(__name__)
 
-APERTURE_RADIUS = 2  # pixels
-ANNULUS_R_IN = 2.0 * APERTURE_RADIUS
-ANNULUS_R_OUT = 3.0 * APERTURE_RADIUS
-
-# --- Bitmask for SPHEREx bad flags ---
-BITMASK = (
-    (1 << 0)  | (1 << 1)  | (1 << 2)  |
-    (1 << 6)  | (1 << 7)  | (1 << 9)  |
-    (1 << 10) | (1 << 11) | (1 << 15)
-)
+from spherex.photometry import (APERTURE_RADIUS, ANNULUS_R_IN, ANNULUS_R_OUT,  # noqa: E402
+                                aperture_photometry_on_arrays)
+from spherex.pixel_table import BITMASK  # noqa: E402,F401
 
 
 def aperture_photometry_on_file(x: float, y: float,
@@ -37,9 +29,6 @@ def aperture_photometry_on_file(x: float, y: float,
                                 annulus_inner_radius: float = ANNULUS_R_IN,
                                 annulus_outer_radius: float = ANNULUS_R_OUT,
                                 ):
-    (lam, dlam, flux_jy, flux_err_jy, flux_bkgsub_jy,
-     flux_err_bkgsub_jy, is_masked) = (np.nan, np.nan, np.nan, np.nan, np.nan,
-                                       np.nan, True)
     try:
         with fits.open(filepath, memmap=False) as hdul:
             flux_img = hdul["IMAGE"].data
@@ -51,63 +40,27 @@ def aperture_photometry_on_file(x: float, y: float,
             logger.debug(f"Median of the zodiacal subtracted image"
                          f" is {np.nanmedian(flux_img):.3e}")
 
-            aperture = CircularAperture([(x, y)], r=aperture_radius)
-            annulus = CircularAnnulus([(x, y)], r_in=annulus_inner_radius,
-                                      r_out=annulus_outer_radius)
-
-            # Evaluate mask across full image shape
-            mask = aperture.to_mask(method="center")[0]
-            aper_mask = mask.to_image(shape=flags_img.shape).astype(bool)
-            annulus_mask = annulus.to_mask(method="center")[0].to_image(shape=flags_img.shape).astype(bool)
-
-            aper_flags = flags_img[aper_mask]
-            is_flagged = np.any(aper_flags & BITMASK)
-
-            is_flagged_src = np.any(flags_img[aper_mask] & BITMASK)
-            is_flagged_bkg = np.any(flags_img[annulus_mask] & BITMASK)
-            is_flagged = bool(is_flagged_src or is_flagged_bkg)
-
-            # Photometry
-            flux_tbl = aperture_photometry(flux_img, aperture)
-            var_tbl = aperture_photometry(var_img, aperture)
-            flux = flux_tbl["aperture_sum"][0]
-            flux_err = np.sqrt(var_tbl["aperture_sum"][0]) if flux > 0 else 0.0
-
-            # bkg_flux_tbl = aperture_photometry(flux_img, annulus)
-            bkg_var_tbl = aperture_photometry(var_img, annulus)
-            # bkg_flux_total = bkg_flux_tbl["aperture_sum"][0]
-            bkg_var_total = bkg_var_tbl["aperture_sum"][0]
-            bkg_area = float(annulus.area)
-            bkg_median_perpix, bkg_var_perpix, n_bkg = 0.0, 0.0, 0.0
-            if np.isfinite(bkg_area) and (bkg_area > 0):
-                bkg_median_perpix = np.nanmedian(
-                    flux_img[annulus_mask])  # bkg_flux_total / bkg_area
-                bkg_var_perpix = bkg_var_total / bkg_area
-                n_bkg = bkg_area
-
-            aperture_area = float(aperture.area)
-            flux_total_bkgsub = flux - bkg_median_perpix * aperture_area
-            if bkg_area > 0:
-                var_bkg = (bkg_var_perpix * aperture_area**2) / n_bkg
-            else:
-                var_bkg = 0.0
-            flux_err_bkgsub = np.sqrt(flux_err**2 + var_bkg)
-            flux_err_bkgsub = max(0.0, flux_err_bkgsub)
+            phot = aperture_photometry_on_arrays(
+                flux_img, var_img, flags_img, x, y,
+                aperture_radius=aperture_radius,
+                annulus_inner_radius=annulus_inner_radius,
+                annulus_outer_radius=annulus_outer_radius,
+            )
+            flux_jy = phot["flux_jy"]
+            flux_err_jy = phot["flux_err_jy"]
+            flux_bkgsub_jy = phot["flux_bkgsub_jy"]
+            flux_err_bkgsub_jy = phot["flux_bkgsub_err_jy"]
+            is_flagged = phot["flagged"]
 
             wave_wcs = WCS(hdul[1].header, hdul, key='W')
             lam, dlam = wave_wcs.wcs_pix2world(x, y, 0)
-
-            arcsec_per_pix = 6.15
-            pix_area_sr = (arcsec_per_pix / 3600 * np.pi / 180) ** 2
-            flux_jy = flux * pix_area_sr * 1e6
-            flux_err_jy = flux_err * pix_area_sr * 1e6
-            flux_bkgsub_jy = flux_total_bkgsub * pix_area_sr * 1e6
-            flux_err_bkgsub_jy = flux_err_bkgsub * pix_area_sr * 1e6
+            mjd = hdul[1].header['MJD-OBS']
 
     except Exception as e:
         logger.error(f"Failed on {filepath}: {e}")
+        raise
 
-    return lam, dlam, flux_jy, flux_err_jy, flux_bkgsub_jy, flux_err_bkgsub_jy, is_flagged, hdul[1].header['MJD-OBS']
+    return lam, dlam, flux_jy, flux_err_jy, flux_bkgsub_jy, flux_err_bkgsub_jy, is_flagged, mjd
 
 
 def perform_aperture_photometry_on_list(ra: float, dec: float,
