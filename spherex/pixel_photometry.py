@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import argparse
 import math
+import time
 from pathlib import Path
 
 import numpy as np
@@ -95,7 +96,10 @@ if __name__ == "__main__":
     parser.add_argument("--annulus_r_in", type=float, default=ANNULUS_R_IN)
     parser.add_argument("--annulus_r_out", type=float, default=ANNULUS_R_OUT)
     args = parser.parse_args()
+
+    start_time = time.perf_counter()
     pixel_table = pixel_table_from_args(args)
+    query_done_time = time.perf_counter()
 
     photometry = photometry_from_pixel_table(
         pixel_table, args.ra, args.dec,
@@ -106,5 +110,9 @@ if __name__ == "__main__":
     output_stem = Path(args.output_dir) / f"spectrum_ra{args.ra:.5f}_dec{args.dec:.5f}"
     photometry.to_csv(f"{output_stem}.csv", index=False)
     plot_spectrum(photometry, ra=args.ra, dec=args.dec, output_plotname=f"{output_stem}.pdf")
+    end_time = time.perf_counter()
     print(f"{len(photometry)} measurements ({int(photometry['flagged'].sum())} flagged); "
           f"saved {output_stem}.csv and {output_stem}.pdf")
+    pixel_source = "parquet read" if args.parquet is not None else "talltable query"
+    print(f"Took {end_time - start_time:.1f} s ({pixel_source} {query_done_time - start_time:.1f} s, "
+          f"photometry + outputs {end_time - query_done_time:.1f} s)")
