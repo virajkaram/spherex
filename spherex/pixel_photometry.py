@@ -54,6 +54,13 @@ def _image_cutouts(image_pixels: pd.DataFrame, x: float, y: float, half_width: i
     return cutouts, col_start, row_start
 
 
+# TODO: add an mjd column to both photometry outputs (aperture and PSF). The
+#   talltable pixels carry no time, so take it from the image-header table
+#   (`images` SQL table: mjd_obs, or mjd_avg) once that table is available,
+#   joined on imageid (== IRSA lvf_id; see the TODO above
+#   pixel_table.target_pixel_coords for how imageid maps to the observation ID).
+#   IRSA's spectrophotometry tables also give mjd per lvf_id, which can be used
+#   to cross-check.
 def photometry_from_pixel_table(table: pa.Table, ra: float, dec: float,
                                 aperture_radius: float = APERTURE_RADIUS,
                                 annulus_inner_radius: float = ANNULUS_R_IN,
